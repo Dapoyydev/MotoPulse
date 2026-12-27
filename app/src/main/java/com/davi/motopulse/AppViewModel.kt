@@ -54,12 +54,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun addService(record: ServiceRecord) {
         val components = data.components.map { c ->
-            if (c.id == record.componentId) {
-                c.copy(
-                    lastServiceEpochDay = record.epochDay,
-                    lastServiceOdometerKm = record.odometerKm
-                )
-            } else c
+            if (c.id != record.componentId) {
+                c
+            } else {
+                // Backfilling an older service must not move the component's
+                // baseline backwards when a newer service is already known.
+                val baselineDay = c.lastServiceEpochDay
+                val baselineOdo = c.lastServiceOdometerKm
+                val recordIsNewer = baselineDay == null ||
+                    record.epochDay > baselineDay ||
+                    (record.epochDay == baselineDay &&
+                        (baselineOdo == null || record.odometerKm >= baselineOdo))
+                if (recordIsNewer) {
+                    c.copy(
+                        lastServiceEpochDay = record.epochDay,
+                        lastServiceOdometerKm = record.odometerKm
+                    )
+                } else {
+                    c
+                }
+            }
         }
         val motorcycle = data.motorcycle.copy(
             odometerKm = max(data.motorcycle.odometerKm, record.odometerKm),
@@ -81,7 +95,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             .filter { it.componentId == removed.componentId }
             .maxWithOrNull(compareBy<ServiceRecord> { it.epochDay }.thenBy { it.odometerKm })
         val components = data.components.map { c ->
-            if (c.id == removed.componentId) {
+            // Only recompute the baseline when the deleted record is the one
+            // the baseline currently points at. Otherwise the baseline may
+            // have been entered manually and must be left alone.
+            val baselineCameFromRemoved = c.id == removed.componentId &&
+                c.lastServiceEpochDay == removed.epochDay &&
+                c.lastServiceOdometerKm == removed.odometerKm
+            if (baselineCameFromRemoved) {
                 c.copy(
                     lastServiceEpochDay = latestForComponent?.epochDay,
                     lastServiceOdometerKm = latestForComponent?.odometerKm

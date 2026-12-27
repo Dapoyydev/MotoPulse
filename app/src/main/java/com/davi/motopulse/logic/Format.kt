@@ -10,6 +10,22 @@ private val idLocale: Locale = Locale("in", "ID")
 private val dateFormatter: DateTimeFormatter =
     DateTimeFormatter.ofPattern("d MMM yyyy", idLocale)
 
+const val MAX_KM = 9_999_999L
+const val MAX_INTERVAL_MONTHS = 600L
+const val MAX_COST_RUPIAH = 999_999_999_999L
+
+private val wholeNumber = Regex("""\d+|\d{1,3}(\.\d{3})+|\d{1,3}(,\d{3})+""")
+
+/**
+ * Parses a whole number in 0..[max], with optional thousand separators
+ * ("12.500"). Decimals such as "12,5" are rejected, never read as 125.
+ */
+fun parseWholeNumber(text: String, max: Long): Long? {
+    val trimmed = text.trim()
+    if (!wholeNumber.matches(trimmed)) return null
+    return trimmed.filter { it.isDigit() }.toLongOrNull()?.takeIf { it <= max }
+}
+
 fun formatKm(km: Int): String = NumberFormat.getIntegerInstance(idLocale).format(km) + " km"
 
 fun formatRupiah(value: Long): String =

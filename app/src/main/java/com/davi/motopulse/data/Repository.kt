@@ -24,6 +24,10 @@ class MotoPulseRepository(context: Context) {
         return try {
             decode(JSONObject(raw))
         } catch (_: Exception) {
+            // Keep the unreadable payload instead of silently discarding it.
+            // The next save may replace KEY_DATA, but this backup remains
+            // available for manual recovery.
+            prefs.edit().putString(KEY_CORRUPT_BACKUP, raw).apply()
             AppData.seed()
         }
     }
@@ -39,6 +43,7 @@ class MotoPulseRepository(context: Context) {
     }
 
     private fun encode(data: AppData): JSONObject = JSONObject().apply {
+        put("schemaVersion", SCHEMA_VERSION)
         put("motorcycle", JSONObject().apply {
             put("name", data.motorcycle.name)
             put("year", data.motorcycle.year)
@@ -156,7 +161,10 @@ class MotoPulseRepository(context: Context) {
         )
         return AppData(
             motorcycle = motorcycle,
-            components = if (components.isEmpty()) AppData.seed().components else components,
+            // A missing array means old/partial data and falls back to the
+            // seed list. An explicitly empty array is a real user choice:
+            // deleting every component must survive an app restart.
+            components = if (compArray == null) AppData.seed().components else components,
             history = history,
             kirian = kirian,
             settings = settings
@@ -180,5 +188,7 @@ class MotoPulseRepository(context: Context) {
     companion object {
         private const val PREFS_NAME = "moto_pulse"
         private const val KEY_DATA = "app_data_v1"
+        private const val KEY_CORRUPT_BACKUP = "app_data_corrupt_backup"
+        private const val SCHEMA_VERSION = 1
     }
 }

@@ -2,7 +2,6 @@ package com.davi.motopulse.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -51,6 +50,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -130,7 +130,8 @@ fun StaggeredEntrance(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
-    var visible by remember { mutableStateOf(reduceMotion) }
+    // Saveable so list items do not replay the entrance when scrolled back in.
+    var visible by rememberSaveable { mutableStateOf(reduceMotion) }
     LaunchedEffect(Unit) {
         if (!reduceMotion) {
             delay((index.coerceAtMost(Tokens.StaggerMaxItems) * Tokens.StaggerStepMs).toLong())
@@ -173,44 +174,33 @@ fun AnimatedCard(
         animationSpec = Motion.pressSpring(reduceMotion),
         label = "cardScale"
     )
-    val elevation by animateDpAsState(
-        targetValue = if (pressed) Tokens.CardElevationPressed else Tokens.CardElevation,
-        animationSpec = Motion.microTween(reduceMotion),
-        label = "cardElevation"
-    )
     val haptics = LocalHapticFeedback.current
-    Card(
-        modifier = modifier
-            .graphicsLayer { scaleX = scale; scaleY = scale }
-            .then(
-                if (onClick != null) {
-                    Modifier.clickable(
-                        interactionSource = interaction,
-                        indication = null
-                    ) {
-                        if (haptic) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onClick()
-                    }
-                } else Modifier
-            ),
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = containerColor),
-        elevation = CardDefaults.cardElevation(defaultElevation = elevation)
-    ) {
-        // Inner ripple layer keeps Material ripple visible above the tonal surface.
-        Box(
-            modifier = if (onClick != null) {
-                Modifier.clickable(
-                    interactionSource = interaction,
-                    indication = androidx.compose.material3.ripple()
-                ) {
-                    if (haptic) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onClick()
-                }
-            } else Modifier
-        ) {
-            content()
-        }
+    val cardModifier = modifier.graphicsLayer { scaleX = scale; scaleY = scale }
+    val shape = MaterialTheme.shapes.large
+    val colors = CardDefaults.cardColors(containerColor = containerColor)
+    val elevation = CardDefaults.cardElevation(
+        defaultElevation = Tokens.CardElevation,
+        pressedElevation = if (reduceMotion) Tokens.CardElevation else Tokens.CardElevationPressed
+    )
+    if (onClick != null) {
+        Card(
+            onClick = {
+                if (haptic) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                onClick()
+            },
+            modifier = cardModifier,
+            shape = shape,
+            colors = colors,
+            elevation = elevation,
+            interactionSource = interaction
+        ) { content() }
+    } else {
+        Card(
+            modifier = cardModifier,
+            shape = shape,
+            colors = colors,
+            elevation = elevation
+        ) { content() }
     }
 }
 

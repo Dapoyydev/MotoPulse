@@ -5,12 +5,14 @@ import com.davi.motopulse.model.MaintenanceComponent
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import kotlin.math.max
+import kotlin.math.min
 
 data class ComponentAssessment(
     val component: MaintenanceComponent,
     val status: ComponentStatus,
     val remainingKm: Int?,
     val remainingDays: Long?,
+    /** Fraction of the interval used; above 1 when overdue. */
     val progress: Float,
     val dueEpochDay: Long?,
     val dueOdometerKm: Int?
@@ -22,6 +24,12 @@ object DueLogic {
     const val SOON_KM = 500
     const val SOON_DAYS = 30L
     const val SOON_PROGRESS = 0.85f
+
+    /**
+     * The "soon" window never covers more than 1/3 of the interval, so short
+     * intervals (e.g. 1 month or 500 km) are not "soon" right after a service.
+     */
+    private const val SOON_MAX_FRACTION = 3
 
     fun assess(
         component: MaintenanceComponent,
@@ -37,15 +45,22 @@ object DueLogic {
         var remainingKm: Int? = null
         var dueOdo: Int? = null
         var kmProgress: Float? = null
+        var soonKm = SOON_KM
         if (component.intervalKm != null && component.intervalKm > 0 && lastOdo != null) {
+            // The odometer cannot be below the reading at the last service. When it
+            // is (not filled in yet, or outdated), count from the service itself
+            // instead of reporting more distance left than the whole interval.
+            val effectiveOdo = max(currentOdometerKm, lastOdo)
             dueOdo = lastOdo + component.intervalKm
-            remainingKm = dueOdo - currentOdometerKm
-            kmProgress = (currentOdometerKm - lastOdo).toFloat() / component.intervalKm.toFloat()
+            remainingKm = dueOdo - effectiveOdo
+            kmProgress = (effectiveOdo - lastOdo).toFloat() / component.intervalKm.toFloat()
+            soonKm = min(SOON_KM, component.intervalKm / SOON_MAX_FRACTION)
         }
 
         var remainingDays: Long? = null
         var dueDay: Long? = null
         var timeProgress: Float? = null
+        var soonDays = SOON_DAYS
         if (component.intervalMonths != null && component.intervalMonths > 0 && lastDay != null) {
             val lastDate = LocalDate.ofEpochDay(lastDay)
             val dueDate = lastDate.plusMonths(component.intervalMonths.toLong())
@@ -54,13 +69,21 @@ object DueLogic {
             val totalDays = max(1L, ChronoUnit.DAYS.between(lastDate, dueDate))
             val elapsed = ChronoUnit.DAYS.between(lastDate, today)
             timeProgress = elapsed.toFloat() / totalDays.toFloat()
+            soonDays = min(SOON_DAYS, totalDays / SOON_MAX_FRACTION)
         }
 
-        val progress = max(kmProgress ?: 0f, timeProgress ?: 0f)
+        // A partial baseline (for example a date without an odometer for a
+        // km-only interval) cannot be assessed yet. Treat it as unrecorded
+        // instead of reporting it as safely within schedule.
+        if (kmProgress == null && timeProgress == null) {
+            return ComponentAssessment(component, ComponentStatus.BELUM, null, null, 0f, null, null)
+        }
+
+        val progress = max(kmProgress ?: 0f, timeProgress ?: 0f).coerceAtLeast(0f)
         val overdue = (remainingKm != null && remainingKm < 0) ||
             (remainingDays != null && remainingDays < 0)
-        val soon = (remainingKm != null && remainingKm <= SOON_KM) ||
-            (remainingDays != null && remainingDays <= SOON_DAYS) ||
+        val soon = (remainingKm != null && remainingKm <= soonKm) ||
+            (remainingDays != null && remainingDays <= soonDays) ||
             progress >= SOON_PROGRESS
         val status = when {
             overdue -> ComponentStatus.LEWAT
@@ -72,7 +95,7 @@ object DueLogic {
             status = status,
             remainingKm = remainingKm,
             remainingDays = remainingDays,
-            progress = progress.coerceIn(0f, 1.25f),
+            progress = progress,
             dueEpochDay = dueDay,
             dueOdometerKm = dueOdo
         )
@@ -95,9 +118,10 @@ object DueLogic {
     fun sortedByUrgency(list: List<ComponentAssessment>): List<ComponentAssessment> =
         list.sortedWith(
             compareBy<ComponentAssessment> { urgencyRank(it) }
+                // Progress compares km-based and time-based components fairly.
+                .thenByDescending { it.progress }
                 .thenBy { it.remainingKm ?: Int.MAX_VALUE }
                 .thenBy { it.remainingDays ?: Long.MAX_VALUE }
-                .thenByDescending { it.progress }
                 .thenBy { it.component.name.lowercase() }
         )
 

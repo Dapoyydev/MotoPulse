@@ -5,13 +5,13 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -30,9 +30,10 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -41,19 +42,23 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.davi.motopulse.logic.MAX_COST_RUPIAH
+import com.davi.motopulse.logic.MAX_INTERVAL_MONTHS
+import com.davi.motopulse.logic.MAX_KM
 import com.davi.motopulse.logic.formatEpochDay
+import com.davi.motopulse.logic.parseWholeNumber
 import com.davi.motopulse.model.KirianSetup
 import com.davi.motopulse.model.MaintenanceComponent
 import com.davi.motopulse.model.Motorcycle
@@ -62,14 +67,11 @@ import com.davi.motopulse.ui.components.AnimatedDialog
 import com.davi.motopulse.ui.theme.Tokens
 import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneId
 import java.time.ZoneOffset
 
-private fun parsePositiveInt(text: String): Int? =
-    text.trim().replace(".", "").replace(",", "").toIntOrNull()
+private const val ODOMETER_RANGE = "0 sampai 9.999.999"
 
-private fun parseNonNegativeLong(text: String): Long? =
-    text.trim().replace(".", "").replace(",", "").toLongOrNull()
+private fun parseKm(text: String): Int? = parseWholeNumber(text, MAX_KM)?.toInt()
 
 @Composable
 fun FormField(
@@ -107,6 +109,14 @@ fun DateField(
     allowClear: Boolean = true
 ) {
     var showPicker by remember { mutableStateOf(false) }
+    // A text field consumes taps itself, so Modifier.clickable on it never
+    // fires. Listen to its press interactions instead.
+    val interactionSource = remember { MutableInteractionSource() }
+    LaunchedEffect(interactionSource) {
+        interactionSource.interactions.collect {
+            if (it is PressInteraction.Release) showPicker = true
+        }
+    }
     Column(modifier = modifier) {
         OutlinedTextField(
             value = epochDay?.let { formatEpochDay(it) } ?: "",
@@ -115,12 +125,13 @@ fun DateField(
             label = { Text(label) },
             placeholder = { Text("Belum dicatat") },
             trailingIcon = {
-                Icon(Icons.Filled.CalendarMonth, contentDescription = "Pilih tanggal")
+                IconButton(onClick = { showPicker = true }) {
+                    Icon(Icons.Filled.CalendarMonth, contentDescription = "Pilih tanggal")
+                }
             },
             shape = RoundedCornerShape(Tokens.RadiusM),
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { showPicker = true }
+            interactionSource = interactionSource,
+            modifier = Modifier.fillMaxWidth()
         )
         AnimatedVisibility(
             visible = allowClear && epochDay != null,
@@ -186,7 +197,7 @@ fun <T> DropdownField(
             },
             shape = RoundedCornerShape(Tokens.RadiusM),
             modifier = Modifier
-                .menuAnchor()
+                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
                 .fillMaxWidth()
         )
         ExposedDropdownMenu(
@@ -334,19 +345,23 @@ fun ComponentFormSheet(
             haptic = haptic,
             onCancel = onDismiss,
             onSave = {
-                val km = if (intervalKm.isBlank()) null else parsePositiveInt(intervalKm)
-                val months = if (intervalMonths.isBlank()) null else parsePositiveInt(intervalMonths)
-                val odo = if (lastOdo.isBlank()) null else parsePositiveInt(lastOdo)
+                val km = if (intervalKm.isBlank()) null else parseKm(intervalKm)
+                val months = if (intervalMonths.isBlank()) {
+                    null
+                } else {
+                    parseWholeNumber(intervalMonths, MAX_INTERVAL_MONTHS)?.toInt()
+                }
+                val odo = if (lastOdo.isBlank()) null else parseKm(lastOdo)
                 error = when {
                     name.isBlank() -> "Nama komponen wajib diisi."
                     intervalKm.isNotBlank() && (km == null || km <= 0) ->
-                        "Interval km harus angka lebih dari 0."
+                        "Interval km harus angka bulat 1 sampai 9.999.999."
                     intervalMonths.isNotBlank() && (months == null || months <= 0) ->
-                        "Interval bulan harus angka lebih dari 0."
+                        "Interval bulan harus angka bulat 1 sampai 600."
                     km == null && months == null ->
                         "Isi minimal satu interval, km atau bulan."
-                    lastOdo.isNotBlank() && (odo == null || odo < 0) ->
-                        "Odometer terakhir tidak valid."
+                    lastOdo.isNotBlank() && odo == null ->
+                        "Odometer terakhir harus angka bulat $ODOMETER_RANGE."
                     lastDay != null && lastDay!! > LocalDate.now().toEpochDay() ->
                         "Tanggal terakhir servis tidak boleh di masa depan."
                     else -> null
@@ -446,15 +461,15 @@ fun ServiceFormSheet(
             onCancel = onDismiss,
             onSave = {
                 val component = selected
-                val odo = parsePositiveInt(odometer)
-                val costValue = if (cost.isBlank()) 0L else parseNonNegativeLong(cost)
+                val odo = parseKm(odometer)
+                val costValue = if (cost.isBlank()) 0L else parseWholeNumber(cost, MAX_COST_RUPIAH)
                 error = when {
                     component == null -> "Pilih komponen dulu."
                     day == null -> "Tanggal servis wajib diisi."
                     day!! > LocalDate.now().toEpochDay() ->
                         "Tanggal servis tidak boleh di masa depan."
-                    odo == null || odo < 0 -> "Odometer wajib diisi angka yang valid."
-                    costValue == null || costValue < 0 -> "Biaya tidak valid."
+                    odo == null -> "Odometer wajib diisi angka bulat $ODOMETER_RANGE."
+                    costValue == null -> "Biaya harus angka bulat tanpa desimal."
                     else -> null
                 }
                 if (error == null && component != null && day != null && odo != null) {
@@ -508,9 +523,9 @@ fun OdometerDialog(
                 haptic = haptic,
                 onCancel = onDismiss,
                 onSave = {
-                    val value = parsePositiveInt(text)
-                    if (value == null || value < 0) {
-                        error = "Odometer harus angka 0 atau lebih."
+                    val value = parseKm(text)
+                    if (value == null) {
+                        error = "Odometer harus angka bulat $ODOMETER_RANGE."
                     } else {
                         onSave(value)
                     }
@@ -567,12 +582,13 @@ fun MotorcycleFormSheet(
             haptic = haptic,
             onCancel = onDismiss,
             onSave = {
-                val yearValue = parsePositiveInt(year)
-                val odo = if (odometer.isBlank()) null else parsePositiveInt(odometer)
+                val yearValue = year.trim().toIntOrNull()
+                val odo = if (odometer.isBlank()) null else parseKm(odometer)
                 error = when {
                     name.isBlank() -> "Nama motor wajib diisi."
                     yearValue == null || yearValue !in 1980..2100 -> "Tahun tidak valid."
-                    odometer.isNotBlank() && (odo == null || odo < 0) -> "Odometer tidak valid."
+                    odometer.isNotBlank() && odo == null ->
+                        "Odometer harus angka bulat $ODOMETER_RANGE."
                     else -> null
                 }
                 if (error == null && yearValue != null) {
@@ -643,12 +659,12 @@ fun KirianFormSheet(
             haptic = haptic,
             onCancel = onDismiss,
             onSave = {
-                val odo = if (installedOdo.isBlank()) null else parsePositiveInt(installedOdo)
+                val odo = if (installedOdo.isBlank()) null else parseKm(installedOdo)
                 error = when {
                     roller.isBlank() || cvtSpring.isBlank() || clutchSpring.isBlank() ->
                         "Roller, per CVT, dan per sentri wajib diisi."
-                    installedOdo.isNotBlank() && (odo == null || odo < 0) ->
-                        "Odometer pasang tidak valid."
+                    installedOdo.isNotBlank() && odo == null ->
+                        "Odometer pasang harus angka bulat $ODOMETER_RANGE."
                     installedDay != null &&
                         installedDay!! > LocalDate.now().toEpochDay() ->
                         "Tanggal pasang tidak boleh di masa depan."

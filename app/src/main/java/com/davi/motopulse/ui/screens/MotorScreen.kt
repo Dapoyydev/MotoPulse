@@ -22,8 +22,6 @@ import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.TwoWheeler
 import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material.icons.outlined.Animation
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton

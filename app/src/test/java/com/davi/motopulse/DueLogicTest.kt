@@ -38,6 +38,20 @@ class DueLogicTest {
     }
 
     @Test
+    fun `partial baseline is belum dicatat not aman`() {
+        // Km-only interval, but only a date was recorded: there is no
+        // odometer baseline to assess against.
+        val result = DueLogic.assess(
+            component(intervalMonths = null, lastOdo = null),
+            currentOdometerKm = 12_000,
+            today = today
+        )
+        assertEquals(ComponentStatus.BELUM, result.status)
+        assertNull(result.remainingKm)
+        assertNull(result.remainingDays)
+    }
+
+    @Test
     fun `aman when far from due`() {
         val result = DueLogic.assess(component(), 10_500, today)
         assertEquals(ComponentStatus.AMAN, result.status)
@@ -109,5 +123,41 @@ class DueLogicTest {
         val sorted = DueLogic.sortedByUrgency(listOf(aman, belum, lewat))
         assertEquals(ComponentStatus.LEWAT, sorted.first().status)
         assertEquals(ComponentStatus.AMAN, sorted.last().status)
+    }
+
+    @Test
+    fun `remaining km never exceeds interval when odometer is behind last service`() {
+        val result = DueLogic.assess(component(), currentOdometerKm = 0, today = today)
+        assertEquals(ComponentStatus.AMAN, result.status)
+        assertEquals(2_000, result.remainingKm)
+    }
+
+    @Test
+    fun `short intervals are aman right after service`() {
+        val monthly = DueLogic.assess(
+            component(intervalKm = null, intervalMonths = 1, lastDay = today), 10_000, today
+        )
+        val shortKm = DueLogic.assess(
+            component(intervalKm = 500, intervalMonths = null), 10_000, today
+        )
+        assertEquals(ComponentStatus.AMAN, monthly.status)
+        assertEquals(ComponentStatus.AMAN, shortKm.status)
+    }
+
+    @Test
+    fun `long overdue by time sorts before barely overdue by km`() {
+        val barelyKm = DueLogic.assess(component().copy(name = "Oli"), 12_001, today)
+        val longTime = DueLogic.assess(
+            component(
+                intervalKm = null,
+                intervalMonths = 24,
+                lastDay = today.minusMonths(48),
+                lastOdo = null
+            ).copy(name = "Aki"),
+            12_001,
+            today
+        )
+        val sorted = DueLogic.sortedByUrgency(listOf(barelyKm, longTime))
+        assertEquals("Aki", sorted.first().component.name)
     }
 }

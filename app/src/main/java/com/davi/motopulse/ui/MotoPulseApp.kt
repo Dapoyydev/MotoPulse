@@ -28,7 +28,6 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.TwoWheeler
 import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -47,10 +46,10 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +58,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.davi.motopulse.AppViewModel
 import com.davi.motopulse.logic.DueLogic
 import com.davi.motopulse.model.MaintenanceComponent
@@ -79,6 +79,7 @@ import com.davi.motopulse.ui.theme.Motion
 import com.davi.motopulse.ui.theme.Tokens
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 
 enum class Destination(val label: String, val icon: ImageVector) {
     BERANDA("Beranda", Icons.Filled.Home),
@@ -118,12 +119,11 @@ fun MotoPulseApp(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    var destination by remember { mutableStateOf(Destination.BERANDA) }
-    var previousIndex by remember { mutableIntStateOf(0) }
+    var destination by rememberSaveable { mutableStateOf(Destination.BERANDA) }
     var sheet by remember { mutableStateOf<SheetState>(SheetState.None) }
     var confirm by remember { mutableStateOf<ConfirmState>(ConfirmState.None) }
     var fabExpanded by remember { mutableStateOf(false) }
-    var loading by remember { mutableStateOf(!reduceMotion) }
+    var loading by rememberSaveable { mutableStateOf(!reduceMotion) }
 
     LaunchedEffect(Unit) {
         if (loading) {
@@ -141,15 +141,21 @@ fun MotoPulseApp(
 
     fun navigate(next: Destination) {
         if (next == destination) return
-        previousIndex = destination.ordinal
         destination = next
         fabExpanded = false
         if (haptic) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
     }
 
-    val assessments = remember(data.components, data.motorcycle.odometerKm) {
+    // The process can stay alive for days, so refresh the date on every resume.
+    var today by remember { mutableStateOf(LocalDate.now()) }
+    LifecycleResumeEffect(Unit) {
+        today = LocalDate.now()
+        onPauseOrDispose { }
+    }
+
+    val assessments = remember(data.components, data.motorcycle.odometerKm, today) {
         DueLogic.sortedByUrgency(
-            DueLogic.assessAll(data.components, data.motorcycle.odometerKm)
+            DueLogic.assessAll(data.components, data.motorcycle.odometerKm, today)
         )
     }
     val healthScore = remember(assessments) { DueLogic.healthScore(assessments) }
@@ -198,7 +204,6 @@ fun MotoPulseApp(
                 SpeedDialFab(
                     expanded = fabExpanded,
                     reduceMotion = reduceMotion,
-                    haptic = haptic,
                     onToggle = {
                         fabExpanded = !fabExpanded
                         if (haptic) {
@@ -253,10 +258,10 @@ fun MotoPulseApp(
                         if (isLoading) {
                             LoadingSkeleton(reduceMotion = reduceMotion)
                         } else {
-                            val forward = destination.ordinal >= previousIndex
                             AnimatedContent(
                                 targetState = destination,
                                 transitionSpec = {
+                                    val forward = targetState.ordinal >= initialState.ordinal
                                     val enter = fadeIn(Motion.pageTween(reduceMotion)) +
                                         slideInHorizontally(
                                             animationSpec = Motion.pageTween(reduceMotion),
@@ -431,7 +436,8 @@ fun MotoPulseApp(
         ConfirmState.Reset -> ConfirmDialog(
             title = "Reset semua data?",
             message = "Motor kembali ke Yamaha NMAX Old 2018, komponen kembali ke daftar awal, " +
-                "riwayat terhapus, dan racikan kirian kembali ke setup awal. Tindakan ini tidak bisa dibatalkan.",
+                "riwayat terhapus, serta racikan kirian dan pengaturan aplikasi kembali ke setelan awal. " +
+                "Tindakan ini tidak bisa dibatalkan.",
             confirmLabel = "Reset",
             reduceMotion = reduceMotion,
             onDismiss = { confirm = ConfirmState.None },
@@ -449,7 +455,6 @@ fun MotoPulseApp(
 private fun SpeedDialFab(
     expanded: Boolean,
     reduceMotion: Boolean,
-    haptic: Boolean,
     onToggle: () -> Unit,
     onAddService: () -> Unit,
     onUpdateOdometer: () -> Unit,
